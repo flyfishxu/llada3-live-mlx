@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLaDA Live · 本地语音</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#183b36;background:#eef3ec;font:15px/1.65 -apple-system,BlinkMacSystemFont,sans-serif}
+main{max-width:780px;margin:5vh auto;padding:0 20px}header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding:0 4px 20px}h1{letter-spacing:-1px;font-size:25px;margin:0}small,footer,.note{font-size:13px;color:#54746c}
+section{border:1px solid #d9e3da;border-radius:24px;background:#fcfdf9;padding:25px;margin-bottom:16px}
+.live{text-align:center;padding:34px 22px;background:#133d37;color:#f4f6e8;border-color:#133d37}
+.mark{font:600 11px ui-monospace,monospace;letter-spacing:2px;color:#bde1b5}
+#wave{display:flex;gap:5px;height:92px;align-items:center;justify-content:center;margin:18px auto}
+i{display:block;width:5px;border-radius:20px;background:#c2efa4;transition:height .16s}
+#status{font-size:18px;font-weight:500;margin-bottom:17px}#dialog{white-space:pre-wrap;text-align:left;max-height:180px;overflow:auto;margin-top:20px;color:#ddf2e3}
+#dialog:empty{display:none}button,select,textarea{font:inherit;border-radius:14px;padding:11px 18px;border:1px solid #d9e3da;color:inherit;background:transparent}
+button{cursor:pointer;border:0;font-weight:600;background:#16483e;color:white}button:disabled{opacity:.55;cursor:wait}button:hover{filter:brightness(1.07)}
+#start{background:#cbf6a9;color:#163e35;padding:12px 34px}#start.active{background:#ffd1b8}
+.live .row{justify-content:center}select{color:#e3f1dd;border-color:#5a7a71}
+textarea{background:#f3f6f0;display:block;resize:vertical;width:100%;margin:12px 0;min-height:96px}
+audio{width:100%;height:42px;margin-top:14px}a{color:inherit}h2{font-size:18px;margin:0}
+footer{justify-content:center;text-align:center}#err{color:#9a332a;overflow-wrap:anywhere}
+</style>
+<main>
+<header><h1>LLaDA 3.0 Live</h1><small>Apple Silicon &nbsp; / &nbsp; MLX 本地推理</small></header>
+<section class="live">
+<div class="mark">FULL DUPLEX &nbsp; / &nbsp; 16 → 24 kHz</div>
+<div id="wave" aria-hidden="true"></div>
+<div id="status" role="status">开始通话后即可说话</div>
+<div class="row"><select id="language" aria-label="回复语言"><option value="zh">中文</option><option value="en">English</option></select><button id="start">开始通话</button></div>
+<div id="dialog" aria-live="polite"></div>
+</section>
+<section>
+<div class="row"><h2>语音合成</h2><small>中文 / English</small></div>
+<textarea id="text" aria-label="合成文本" maxlength="120">你好，我是你的本地语音助手。今天想聊点什么？</textarea>
+<div class="row"><span class="note" id="info">首次加载需要几秒钟</span><button id="synth">生成语音</button></div>
+<audio id="player" controls hidden></audio>
+<a id="save" download="llada-live.wav" hidden>下载 WAV</a>
+</section>
+<p id="err" role="alert"></p>
+<footer>仅在本机处理音频，通话不写入磁盘。建议佩戴耳机，减少回声。</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const bars = Array.from({length:39},()=> $('wave').appendChild(document.createElement('i')))
+function draw(level=0) {
+  bars.forEach((bar,i)=>bar.style.height=(6+(0.35+level)*Math.exp(-((i-19)**2)/125)*(12+56*Math.abs(Math.cos(i*0.84+level*4))))+'px')
+}
+draw()
+let ctx, mic, node, sid='', playing=[], cursor=0, generation=0, queue=Promise.resolve(), waiting=0
+async function request(path,body,key='') {
+  const res=await fetch('/'+path,{method:'POST',headers:{'X-Live':'1','X-Session':key},body})
+  if(!res.ok) throw new Error((await res.json()).error || '请求失败')
+  return path==='tts' ? res.blob() : res.json()
+}
+function clearSound(){
+  playing.forEach(src=>src.stop())
+  playing=[]
+  cursor=0
+}
+function playback(data){
+  const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0)), samples=new Int16Array(bytes.buffer)
+  const buffer=ctx.createBuffer(1,samples.length,24000)
+  buffer.copyToChannel(Float32Array.from(samples,x=>x/32768),0)
+  const src=ctx.createBufferSource()
+  src.buffer=buffer
+  src.connect(ctx.destination)
+  src.onended=()=>{playing=playing.filter(s=>s!==src)}
+  cursor=Math.max(ctx.currentTime+.055,cursor)
+  src.start(cursor)
+  playing.push(src)
+  cursor+=buffer.duration
+}
+function stop(){
+  generation++
+  if(sid) request('stop','',sid).catch(()=>{})
+  sid=''
+  if(mic) mic.getTracks().forEach(t=>t.stop())
+  mic=null
+  if(node) node.disconnect()
+  node=null
+  clearSound()
+  if(ctx) ctx.close()
+  ctx=null
+  waiting=0
+  queue=Promise.resolve()
+  draw()
+  $('status').textContent='通话已结束'
+  $('start').textContent='开始通话'
+  $('start').className=''
+  $('synth').disabled=$('language').disabled=$('start').disabled=false
+}
+function fail(e){
+  stop()
+  $('err').textContent=e.name==='NotAllowedError'?'未获得麦克风权限，请在浏览器设置中允许使用。':e.message
+}
+async function step(data,gen){
+  if(gen!==generation) return
+  const event=await request('step',data,sid)
+  if(gen!==generation) return
+  waiting--
+  if(event.state==='listen') clearSound()
+  if(event.pcm) playback(event.pcm)
+  $('status').textContent=event.pcm?'正在回答，可以打断':'正在聆听'
+  $('dialog').textContent+=event.text+(event.end?'\n':'')
+  $('dialog').scrollTop=$('dialog').scrollHeight
+}
+const processor=`
+class Capture extends AudioWorkletProcessor {
+  constructor(){
+    super()
+    this.samples=new Int16Array(6400)
+    this.n=this.phase=this.sum=this.count=0
+  }
+  process(inputs){
+    const input=inputs[0][0]
+    if(!input) return true
+    for(const x of input){
+      this.sum+=x
+      this.count++
+      this.phase+=16000
+      if(this.phase>=sampleRate){
+        this.phase-=sampleRate
+        this.samples[this.n++]=Math.round(32767*Math.max(-1,Math.min(1,this.sum/this.count)))
+        this.sum=this.count=0
+        if(this.n===6400){
+          this.port.postMessage(this.samples)
+          this.n=0
+        }
+      }
+    }
+    return true
+  }
+}
+registerProcessor('capture',Capture)`
+$('start').onclick=async()=>{
+  if(sid) return stop()
+  $('err').textContent=$('dialog').textContent=''
+  $('start').disabled=$('synth').disabled=$('language').disabled=true
+  $('status').textContent='正在准备语音模型…'
+  $('player').pause()
+  const gen=++generation
+  try {
+    ctx=new AudioContext()
+    await ctx.resume()
+    const url=URL.createObjectURL(new Blob([processor],{type:'application/javascript'}))
+    await ctx.audioWorklet.addModule(url)
+    URL.revokeObjectURL(url)
+    sid=(await request('start',JSON.stringify({language:$('language').value}))).session
+    mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}})
+    node=new AudioWorkletNode(ctx,'capture')
+    node.port.onmessage=({data})=>{
+      if(gen!==generation) return
+      if(++waiting>10) return fail(new Error('推理延迟过高，请关闭其他占用 GPU 的应用后重试。'))
+      draw(Math.min(.8,Math.max(...data)/10000))
+      queue=queue.then(()=>step(data,gen)).catch(e=>{if(gen===generation)fail(e)})
+    }
+    ctx.createMediaStreamSource(mic).connect(node)
+    node.connect(ctx.destination)
+    $('start').disabled=false
+    $('start').textContent='结束通话'
+    $('start').className='active'
+    $('status').textContent='正在聆听'
+  } catch(e){fail(e)}
+}
+window.addEventListener('pagehide',stop)
+$('synth').onclick=async()=>{
+  $('err').textContent=''
+  $('start').disabled=$('synth').disabled=true
+  $('info').textContent='正在合成…'
+  const start=performance.now()
+  try {
+    const blob=await request('tts',JSON.stringify({text:$('text').value}))
+    if($('player').src) URL.revokeObjectURL($('player').src)
+    $('player').src=$('save').href=URL.createObjectURL(blob)
+    $('player').hidden=$('save').hidden=false
+    $('info').textContent='已生成 · '+((performance.now()-start)/1000).toFixed(2)+' 秒'
+  } catch(e){$('err').textContent=e.message; $('info').textContent='合成失败'}
+  finally{$('start').disabled=$('synth').disabled=false}
+}
+</script>
+</html>
