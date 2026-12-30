@@ -41,6 +41,7 @@ Start with `--verbose` to print one line per 400 ms of input. The default log sh
 The waveform follows your microphone. **Call details** shows the last chunk processed by the server.
 
 - If the waveform moves but the chunk count stalls, check the terminal for request or inference errors.
+- A `(gated)` chunk is quiet enough to send as digital silence. This lets the model detect pauses even with background noise. The displayed level is measured before gating. If normal speech is gated, try `serve --verbose --silence-db -48`. If background noise keeps the model in `listen` after you stop, try `--silence-db -33`. The default is -37 dBFS and applies only to the microphone.
 - If input stays near -100 dBFS while you speak, check the selected microphone and the browser’s microphone permissions.
 - `listen` and `silence` are model states. A `response` or `backchannel` can produce speech. A nonzero `reply` duration means the server generated audio. If you see replies but hear nothing, check the browser tab and output device.
 - Sustained processing times above 400 ms cause the call to fall behind. Close other GPU-intensive apps and retry.

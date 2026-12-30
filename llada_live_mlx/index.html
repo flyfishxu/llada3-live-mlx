@@ -132,7 +132,7 @@ async function step(data,gen){
   waiting--
   lastAck=performance.now()
   quiet=event.input_db<-60 ? quiet+1 : 0
-  $('stats').textContent='Input '+event.input_db+' dBFS · '+event.chunks+' chunks · '+event.state+' · '+event.elapsed_ms+' ms'
+  $('stats').textContent='Input '+event.input_db+' dBFS'+(event.gated?' (gated)':'')+' · '+event.chunks+' chunks · '+event.state+' · '+event.elapsed_ms+' ms'
   if(event.text || event.end){
     $('dialog').textContent+=event.text+(event.end?'\n':'')
     $('dialog').scrollTop=$('dialog').scrollHeight
@@ -142,7 +142,7 @@ async function step(data,gen){
   let status='Listening'
   if(playing.length) status='Speaking'
   else if(quiet>=10 && !$('dialog').textContent) status='Very quiet input. Check your microphone.'
-  else if(event.state==='listen' && event.input_db>-55) status='Listening to you'
+  else if(event.state==='listen' && !event.gated) status='Listening to you'
   else if(event.state==='response' || event.state==='backchannel') status='Responding'
   if($('status').textContent!==status) $('status').textContent=status
 }

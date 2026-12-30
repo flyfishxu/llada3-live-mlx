@@ -43,11 +43,15 @@ def main():
     reply.add_argument("-o", "--output", type=Path, default=Path("reply.wav"))
     serve = modes.add_parser("serve", help="Local microphone and speech synthesis demo")
     serve.add_argument("--verbose", action="store_true", help="Log input level and timing for each 400 ms chunk")
+    serve.add_argument("--silence-db", type=int, default=-37, metavar="DB",
+                       help="Microphone silence threshold in dBFS (default -37, range -90 to -6)")
     serve.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     if args.mode == "serve":
         from .server import serve_local
-        return serve_local(args.model, args.port, args.verbose)
+        if not -90 <= args.silence_db <= -6:
+            parser.error("--silence-db must be between -90 and -6")
+        return serve_local(args.model, args.port, args.verbose, args.silence_db)
     start = time.perf_counter()
     if args.mode == "tts":
         frames = list(Talker(args.model).stream(args.text, args.language, args.instruct, args.seed))

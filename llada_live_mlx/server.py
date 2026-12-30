@@ -21,10 +21,26 @@ from .thinker import Thinker
 log = logging.getLogger(__name__)
 
 
+def microphone_input(wave, threshold_db):
+    """Preserve the 400 ms clock while turning quiet room noise into digital silence."""
+    rms = float(np.sqrt(np.mean(wave * wave)))
+    db = round(20 * np.log10(max(rms, 1e-5)))
+    threshold = 10 ** (threshold_db / 20)
+    # Keep transient sounds and syllables masked by the whole chunk's average.
+    if rms >= threshold or np.max(np.abs(wave)) >= 10 * threshold:
+        return wave, db, False
+    frames = np.mean(wave.reshape(-1, 320) ** 2, axis=1)
+    active = frames >= threshold**2
+    if np.any(active[:-2] & active[1:-1] & active[2:]):
+        return wave, db, False
+    return np.zeros_like(wave), db, True
+
+
 class Demo(ThreadingHTTPServer):
     thinker = talker = call = session = None
     last_use = 0
     verbose = False
+    silence_db = -37
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -66,7 +82,9 @@ class Demo(ThreadingHTTPServer):
             self.chunks = 0
             self.last_state = None
             self.speaking = False
-            log.info("Ready in %.2f s. Waiting for microphone audio.", time.monotonic() - started)
+            self.last_gated = None
+            log.info("Ready in %.2f s. Microphone silence threshold: %d dBFS.",
+                     time.monotonic() - started, self.silence_db)
             self.session = secrets.token_hex(16)
             return dict(session=self.session)
         if path == "/tts":
@@ -89,21 +107,21 @@ class Demo(ThreadingHTTPServer):
             raise ValueError("Expected 400 ms of mono PCM16")
         wave = np.frombuffer(body, dtype="<i2").astype(np.float32) / 32768.
         started = time.monotonic()
+        wave, db, gated = microphone_input(wave, self.silence_db)
         event, audio = self.call.step(wave)
         self.chunks += 1
-        db = round(10 * np.log10(max(float(np.mean(wave * wave)), 1e-10)))
         pcm = (audio * 32767).astype("<i2").tobytes()
         elapsed = round((time.monotonic() - started) * 1000)
         speaking = bool(audio.size)
         state = event["state"]
         if (self.verbose or self.chunks % 10 == 0 or state != self.last_state
-                or speaking != self.speaking or elapsed > 400):
-            log.info("Chunk %d | input %d dBFS | %s | %d ms | reply %d ms%s",
-                     self.chunks, db, state, elapsed, audio.size // 24,
+                or gated != self.last_gated or speaking != self.speaking or elapsed > 400):
+            log.info("Chunk %d | input %d dBFS%s | %s | %d ms | reply %d ms%s",
+                     self.chunks, db, " (gated)" if gated else "", state, elapsed, audio.size // 24,
                      " | slower than real time" if elapsed > 400 else "")
-        self.last_state, self.speaking = state, speaking
+        self.last_state, self.speaking, self.last_gated = state, speaking, gated
         return dict(state=event["state"], text=event["text"], end=event["turn_eos"],
-                    chunks=self.chunks, input_db=db, elapsed_ms=elapsed,
+                    chunks=self.chunks, input_db=db, gated=gated, elapsed_ms=elapsed,
                     pcm=base64.b64encode(pcm).decode())
 
 
@@ -155,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(dict(error=str(exc)), status=400)
 
 
-def serve_local(root, port, verbose=False):
+def serve_local(root, port, verbose=False, silence_db=-37):
     logging.basicConfig(format="%(asctime)s  %(message)s", datefmt="%H:%M:%S", level=logging.INFO)
     for component in ("thinker", "talker"):
         path = root / component / "model.safetensors"
@@ -170,6 +188,7 @@ def serve_local(root, port, verbose=False):
     with server:
         server.root = root
         server.verbose = verbose
+        server.silence_db = silence_db
         log.info("Model directory: %s", root.resolve())
         log.info("Open http://127.0.0.1:%d and select Start call. Press Ctrl+C to stop.", server.server_port)
         try:
