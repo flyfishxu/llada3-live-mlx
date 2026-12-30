@@ -22,16 +22,6 @@ from .thinker import Thinker
 log = logging.getLogger(__name__)
 
 
-def offline_prompt(thinker):
-    # Keep the checkpoint's duplex framing but replace its delegation instructions.
-    intro = thinker.cfg["duplex"]["system_prompt"].rsplit("\n\n", 1)[0]
-    return intro + (
-        "\n\n你是本地离线助手。你无法使用工具、查询实时天气或办理业务，不能委派任务。"
-        "如果用户需要实时信息，请简短地说“抱歉，我现在不能联网查询。”然后停止。"
-        "只回复用户最后说的内容，不要自行发起新话题。"
-    )
-
-
 class Demo(ThreadingHTTPServer):
     thinker = talker = call = session = None
     last_use = 0
@@ -74,7 +64,7 @@ class Demo(ThreadingHTTPServer):
             self.call = None
             self.thinker = self.thinker or Thinker(self.root)
             self.talker = self.talker or Talker(self.root)
-            self.call = Call(self.thinker, self.talker, self.root, language, prompt=offline_prompt(self.thinker))
+            self.call = Call(self.thinker, self.talker, self.root, language)
             self.mic = Microphone(self.silence_db)
             self.pending_reply = False
             self.quiet_ticks = 8

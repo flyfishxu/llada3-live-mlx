@@ -28,7 +28,7 @@ From the project directory, run this command each time you want to start the ser
 .venv/bin/python -m llada_live_mlx serve
 ```
 
-Open [127.0.0.1:8765](http://127.0.0.1:8765), choose the voice language and select **Start call**. Allow microphone access, then ask a question and pause. The model processes speech directly. The text area shows the assistant’s replies. The microphone remains active during playback so you can interrupt. A completed turn requires fresh voice input before the next reply. The web demo uses an offline prompt. It has no weather, search or booking tools. Treat claims about live information as unverified.
+Open [127.0.0.1:8765](http://127.0.0.1:8765), choose the voice language and select **Start call**. Allow microphone access, then ask a question and pause. The model processes speech directly. The text area shows the assistant’s replies. The microphone remains active during playback so you can interrupt. A completed turn requires fresh voice input before the next reply. The web demo and file replay use the checkpoint’s default system prompt and upstream date handling. The model may request a task, but the demo has no external tools and does not execute requests.
 
 Keep the terminal open. Press **Ctrl+C** to stop the server. Models load on the first call and unload after three idle minutes. For a checkpoint in another location, put `--model /path/to/model` before `serve`.
 
