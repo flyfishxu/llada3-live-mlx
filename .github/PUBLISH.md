@@ -1,6 +1,6 @@
 # Packaging the MLX checkpoint
 
-Use the Python environment described in [README.md](README.md). The source and weights are published separately.
+Use the Python environment described in [README.md](../README.md). The source and weights are published separately.
 
 - [GitHub source](https://github.com/flyfishxu/llada3-live-mlx)
 - [Hugging Face model](https://huggingface.co/mlx-community/LLaDA3.0-Live-8bit)

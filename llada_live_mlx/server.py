@@ -1,8 +1,11 @@
-"""Small single-user loopback demo. MLX inference stays on the server thread."""
+"""Local voice demo with concurrent HTTP connections and one MLX worker."""
 import base64
+import errno
 import io
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import secrets
 import time
@@ -15,25 +18,55 @@ from .live import Call
 from .talker import Talker
 from .thinker import Thinker
 
+log = logging.getLogger(__name__)
 
-class Demo(HTTPServer):
+
+class Demo(ThreadingHTTPServer):
     thinker = talker = call = session = None
     last_use = 0
+    verbose = False
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Browsers may open idle sockets. Accept them independently but keep
+        # MLX operations and the single session on one ordered worker.
+        self.worker = ThreadPoolExecutor(max_workers=1)
+
+    def server_close(self):
+        super().server_close()
+        if hasattr(self, "worker"):
+            self.worker.shutdown()
 
     def service_actions(self):
         if self.talker and time.monotonic() - self.last_use > 180:
+            self.worker.submit(self.release_idle).result()
+
+    def release_idle(self):
+        if self.talker and time.monotonic() - self.last_use > 180:
             self.thinker = self.talker = self.call = self.session = None
             mx.clear_cache()
+            log.info("Idle for 3 minutes. Released models.")
+
+    def dispatch(self, path, body, key):
+        self.last_use = time.monotonic()
+        return self.run(path, body, key)
 
     def run(self, path, body, key):
         if path == "/start":
             language = json.loads(body)["language"]
             if language not in ("zh", "en"):
                 raise ValueError("Unknown language")
+            started = time.monotonic()
+            log.info("Starting call (%s). %s", language,
+                     "Reusing loaded models." if self.thinker else "Loading Thinker and Talker…")
             self.call = None
             self.thinker = self.thinker or Thinker(self.root)
             self.talker = self.talker or Talker(self.root)
             self.call = Call(self.thinker, self.talker, self.root, language)
+            self.chunks = 0
+            self.last_state = None
+            self.speaking = False
+            log.info("Ready in %.2f s. Waiting for microphone audio.", time.monotonic() - started)
             self.session = secrets.token_hex(16)
             return dict(session=self.session)
         if path == "/tts":
@@ -49,18 +82,34 @@ class Demo(HTTPServer):
         if not self.session or key != self.session:
             raise ValueError("Call ended. Start a new call.")
         if path == "/stop":
+            log.info("Call ended after %d chunks (%.1f s of input).", self.chunks, self.chunks * 0.4)
             self.session = self.call = None
             return {}
         if path != "/step" or len(body) != 12800:
             raise ValueError("Expected 400 ms of mono PCM16")
         wave = np.frombuffer(body, dtype="<i2").astype(np.float32) / 32768.
+        started = time.monotonic()
         event, audio = self.call.step(wave)
+        self.chunks += 1
+        db = round(10 * np.log10(max(float(np.mean(wave * wave)), 1e-10)))
         pcm = (audio * 32767).astype("<i2").tobytes()
+        elapsed = round((time.monotonic() - started) * 1000)
+        speaking = bool(audio.size)
+        state = event["state"]
+        if (self.verbose or self.chunks % 10 == 0 or state != self.last_state
+                or speaking != self.speaking or elapsed > 400):
+            log.info("Chunk %d | input %d dBFS | %s | %d ms | reply %d ms%s",
+                     self.chunks, db, state, elapsed, audio.size // 24,
+                     " | slower than real time" if elapsed > 400 else "")
+        self.last_state, self.speaking = state, speaking
         return dict(state=event["state"], text=event["text"], end=event["turn_eos"],
+                    chunks=self.chunks, input_db=db, elapsed_ms=elapsed,
                     pcm=base64.b64encode(pcm).decode())
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 15
+
     def log_message(self, *args):
         pass
 
@@ -77,6 +126,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/":
+            log.info("Call page opened. Waiting for Start call.")
             self.send(Path(__file__).with_name("index.html").read_bytes(), "text/html; charset=utf-8")
         elif self.path == "/health":
             self.send(dict(service="llada-live-mlx", loaded=self.server.talker is not None))
@@ -87,22 +137,42 @@ class Handler(BaseHTTPRequestHandler):
         origin = f"http://127.0.0.1:{self.server.server_port}"
         if (self.headers.get("Origin") != origin or self.headers.get("X-Live") != "1"
                 or self.headers.get("Host") != origin[7:]):
-            return self.send_error(403)
+            log.warning("Rejected request. Open %s in this browser.", origin)
+            return self.send(dict(error=f"Open {origin} to start a call."), status=403)
         try:
             size = int(self.headers.get("Content-Length", -1))
             if not 0 <= size <= 16000:
                 return self.send_error(413)
-            data = self.server.run(self.path, self.rfile.read(size), self.headers.get("X-Session"))
-            self.server.last_use = time.monotonic()
+            future = self.server.worker.submit(
+                self.server.dispatch, self.path, self.rfile.read(size), self.headers.get("X-Session")
+            )
+            data = future.result()
             self.send(data, "audio/wav" if isinstance(data, bytes) else "application/json")
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as exc:
+            log.warning("Request failed (%s).", type(exc).__name__)
             self.send(dict(error=str(exc)), status=400)
 
 
-def serve_local(root, port):
-    with Demo(("127.0.0.1", port), Handler) as server:
+def serve_local(root, port, verbose=False):
+    logging.basicConfig(format="%(asctime)s  %(message)s", datefmt="%H:%M:%S", level=logging.INFO)
+    for component in ("thinker", "talker"):
+        path = root / component / "model.safetensors"
+        if not path.is_file():
+            raise SystemExit(f"Missing {path}. Use --model /path/to/model before serve.")
+    try:
+        server = Demo(("127.0.0.1", port), Handler)
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            raise SystemExit(f"Port {port} is in use. Stop the existing server or choose another --port.") from None
+        raise
+    with server:
         server.root = root
-        print(f"http://127.0.0.1:{server.server_port}", flush=True)
-        server.serve_forever()
+        server.verbose = verbose
+        log.info("Model directory: %s", root.resolve())
+        log.info("Open http://127.0.0.1:%d and select Start call. Press Ctrl+C to stop.", server.server_port)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            log.info("Server stopped.")

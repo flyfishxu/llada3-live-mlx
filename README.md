@@ -4,40 +4,67 @@ Run [Inclusion AI’s LLaDA3.0-Live](https://huggingface.co/inclusionAI/LLaDA3.0
 
 [GitHub source](https://github.com/flyfishxu/llada3-live-mlx) · [8-bit weights on Hugging Face](https://huggingface.co/mlx-community/LLaDA3.0-Live-8bit)
 
-## Quick start
+## Install once
 
-Use Python 3.11 or later on Apple silicon with a compatible MLX Metal wheel. The following commands install the runtime, download the 11.94 GB checkpoint and launch the local voice demo. Tested with Python 3.13, MLX 0.33.0 and tokenizers 0.23.3 on a 48 GB M4 Pro.
+Use Python 3.11 or later on Apple silicon. Tested with Python 3.13 and MLX 0.33.0 on a 48 GB M4 Pro.
 
 ```sh
 git clone https://github.com/flyfishxu/llada3-live-mlx.git
 cd llada3-live-mlx
 python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e .
-python -c "from huggingface_hub import snapshot_download; snapshot_download('mlx-community/LLaDA3.0-Live-8bit', local_dir='models/LLaDA3.0-Live-MLX-8bit')"
-python -m llada_live_mlx serve
+.venv/bin/python -m pip install -e .
+.venv/bin/hf download mlx-community/LLaDA3.0-Live-8bit --local-dir models/LLaDA3.0-Live-MLX-8bit
 ```
 
-Open [127.0.0.1:8765](http://127.0.0.1:8765). The single-user demo keeps processing microphone input during speech playback. Starting a new call replaces the previous session. The server releases idle models after three minutes. Microphone audio is processed locally in memory. The demo does not run external tasks. To stop a foreground server, press Ctrl+C.
+Skip the download if you already have the 11.94 GB checkpoint.
+
+## Start a call
+
+From the project directory, run this command each time you want to start the server.
 
 ```sh
-python -m llada_live_mlx tts 'Welcome to the demo.' --language en -o english.wav
-python -m llada_live_mlx reply question.wav --language en -o reply.wav
-python -m llada_live_mlx reply question.wav --language en --text-only
+.venv/bin/python -m llada_live_mlx serve
 ```
 
-The replay command mixes input channels down to mono and resamples to 16 kHz. It appends up to 30 silent 400 ms chunks to let speech finish. Increase `--tail` for longer answers. Output WAVs concatenate spoken audio at 24 kHz and omit listening gaps. `--verbose` prints raw model events that can contain sensitive text. Obtain consent before recording others.
+Open [127.0.0.1:8765](http://127.0.0.1:8765), choose the voice language and select **Start call**. Allow microphone access, then ask a question and pause. The model processes speech directly. The text area shows the assistant’s replies. The microphone remains active during playback so you can interrupt.
+
+Keep the terminal open. Press **Ctrl+C** to stop the server. Models load on the first call and unload after three idle minutes. For a checkpoint in another location, put `--model /path/to/model` before `serve`.
+
+### Troubleshoot a silent call
+
+Start with `--verbose` to print one line per 400 ms of input. The default log shows state changes, slow chunks and periodic updates. Neither mode logs call audio or dialogue text.
+
+```sh
+.venv/bin/python -m llada_live_mlx serve --verbose
+```
+
+The waveform follows your microphone. **Call details** shows the last chunk processed by the server.
+
+- If the waveform moves but the chunk count stalls, check the terminal for request or inference errors.
+- If input stays near -100 dBFS while you speak, check the selected microphone and the browser’s microphone permissions.
+- `listen` and `silence` are model states. A `response` or `backchannel` can produce speech. A nonzero `reply` duration means the server generated audio. If you see replies but hear nothing, check the browser tab and output device.
+- Sustained processing times above 400 ms cause the call to fall behind. Close other GPU-intensive apps and retry.
+
+## Work with recordings
+
+```sh
+.venv/bin/python -m llada_live_mlx tts 'Welcome to the demo.' --language en -o english.wav
+.venv/bin/python -m llada_live_mlx reply question.wav --language en -o reply.wav
+.venv/bin/python -m llada_live_mlx reply question.wav --language en --text-only
+```
+
+The replay command mixes input channels down to mono and resamples to 16 kHz. It appends up to 30 silent 400 ms chunks to let speech finish. Increase `--tail` for longer answers. Output WAVs concatenate spoken audio at 24 kHz and omit listening gaps. For file replay, `reply --verbose` prints raw model events that can contain sensitive text. Obtain consent before recording others.
 
 ## Convert the original weights (optional)
 
 Skip conversion if you downloaded the 8-bit checkpoint. To build it yourself, allow about 40 GB of free disk space. The converter verifies both original SHA-256 digests against [revision a6f6eff](https://huggingface.co/inclusionAI/LLaDA3.0-Live/tree/a6f6eff27417e24a8f90dd04bc9e58ec5f2a55e5).
 
 ```sh
-python -m llada_live_mlx.weights --download
-python -m llada_live_mlx --model upstream serve
+.venv/bin/python -m llada_live_mlx.weights --download
+.venv/bin/python -m llada_live_mlx --model upstream serve
 ```
 
-For an existing original snapshot, use `python -m llada_live_mlx.weights --source /path/to/snapshot`. To use a different model root, place `--model /path/to/root` before the subcommand.
+For an existing original snapshot, use `.venv/bin/python -m llada_live_mlx.weights --source /path/to/snapshot`. To use a different model root, place `--model /path/to/root` before the subcommand.
 
 ## Implementation and limits
 
@@ -58,8 +85,8 @@ One synthetic Mandarin question asking for China’s capital was replayed throug
 
 A second recording interrupted a story with an arithmetic question. The session switched from response to listen and then answered the new question. Browser testing used a prerecorded audio stream. Physical echo cancellation and live microphone latency remain unmeasured.
 
-Run the small Metal scan and expert projection checks with `python -m unittest discover -s tests`. For packaging, `python scripts/prepare_hf.py` copies the model card to the converted directory. Install the runtime from GitHub.
+Run the small Metal scan and expert projection checks with `.venv/bin/python -m unittest discover -s tests`. For packaging, `.venv/bin/python scripts/prepare_hf.py` copies the model card to the converted directory. Install the runtime from GitHub.
 
 ## Attribution
 
-This project includes the [MIT license](LICENSE) and retains [Apache 2.0](LICENSE-APACHE-2.0) for upstream source and adaptations. See [NOTICE](NOTICE), [LICENSE](LICENSE) and [LEGAL.md](LEGAL.md). Refer to the [upstream project](https://github.com/inclusionAI/LLaDA3.0-Live) and [technical report](https://arxiv.org/abs/2612.44721) for the original work. Confirm the terms for redistribution of the checkpoint separately before publishing weights.
+This project includes the [MIT license](LICENSE) and retains [Apache 2.0](licenses/LICENSE-APACHE-2.0) for upstream source and adaptations. See [NOTICE](licenses/NOTICE), [LICENSE](LICENSE) and [LEGAL.md](licenses/LEGAL.md). Refer to the [upstream project](https://github.com/inclusionAI/LLaDA3.0-Live) and [technical report](https://arxiv.org/abs/2612.44721) for the original work. Confirm the terms for redistribution of the checkpoint separately before publishing weights.

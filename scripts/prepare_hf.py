@@ -13,5 +13,5 @@ for part in ("talker", "thinker"):
 if not (out / "router/mapping.json").is_file() or "llada3_live_mlx" not in (out / "config.json").read_text():
     parser.error("Expected a converted MLX checkpoint")
 
-shutil.copyfile(root / "MODEL_CARD.md", out / "README.md")
+shutil.copyfile(root / ".github/MODEL_CARD.md", out / "README.md")
 print(f"Updated {out / 'README.md'}")

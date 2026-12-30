@@ -42,11 +42,12 @@ def main():
     reply.add_argument("--verbose", action="store_true")
     reply.add_argument("-o", "--output", type=Path, default=Path("reply.wav"))
     serve = modes.add_parser("serve", help="Local microphone and speech synthesis demo")
+    serve.add_argument("--verbose", action="store_true", help="Log input level and timing for each 400 ms chunk")
     serve.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     if args.mode == "serve":
         from .server import serve_local
-        return serve_local(args.model, args.port)
+        return serve_local(args.model, args.port, args.verbose)
     start = time.perf_counter()
     if args.mode == "tts":
         frames = list(Talker(args.model).stream(args.text, args.language, args.instruct, args.seed))
