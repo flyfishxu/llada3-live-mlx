@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LLaDA Live · 本地语音</title>
+<title>LLaDA Live · Local speech</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#183b36;background:#eef3ec;font:15px/1.65 -apple-system,BlinkMacSystemFont,sans-serif}
 main{max-width:780px;margin:5vh auto;padding:0 20px}header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -22,23 +22,23 @@ audio{width:100%;height:42px;margin-top:14px}a{color:inherit}h2{font-size:18px;m
 footer{justify-content:center;text-align:center}#err{color:#9a332a;overflow-wrap:anywhere}
 </style>
 <main>
-<header><h1>LLaDA 3.0 Live</h1><small>Apple Silicon &nbsp; / &nbsp; MLX 本地推理</small></header>
+<header><h1>LLaDA 3.0 Live</h1><small>Apple Silicon &nbsp; / &nbsp; MLX on device</small></header>
 <section class="live">
 <div class="mark">FULL DUPLEX &nbsp; / &nbsp; 16 → 24 kHz</div>
 <div id="wave" aria-hidden="true"></div>
-<div id="status" role="status">开始通话后即可说话</div>
-<div class="row"><select id="language" aria-label="回复语言"><option value="zh">中文</option><option value="en">English</option></select><button id="start">开始通话</button></div>
+<div id="status" role="status">Start a call to speak</div>
+<div class="row"><select id="language" aria-label="Voice language"><option value="zh">Chinese</option><option value="en">English</option></select><button id="start">Start call</button></div>
 <div id="dialog" aria-live="polite"></div>
 </section>
 <section>
-<div class="row"><h2>语音合成</h2><small>中文 / English</small></div>
-<textarea id="text" aria-label="合成文本" maxlength="120">你好，我是你的本地语音助手。今天想聊点什么？</textarea>
-<div class="row"><span class="note" id="info">首次加载需要几秒钟</span><button id="synth">生成语音</button></div>
+<div class="row"><h2>Text to speech</h2><small>Chinese / English</small></div>
+<textarea id="text" aria-label="Text to speak" maxlength="120">Hello! What would you like to talk about today?</textarea>
+<div class="row"><span class="note" id="info">First load may take a few seconds</span><button id="synth">Generate speech</button></div>
 <audio id="player" controls hidden></audio>
-<a id="save" download="llada-live.wav" hidden>下载 WAV</a>
+<a id="save" download="llada-live.wav" hidden>Download WAV</a>
 </section>
 <p id="err" role="alert"></p>
-<footer>仅在本机处理音频，通话不写入磁盘。建议佩戴耳机，减少回声。</footer>
+<footer>Calls stay in memory on your Mac. Use headphones to reduce echo.</footer>
 </main>
 <script>
 const $ = id => document.getElementById(id)
@@ -50,7 +50,7 @@ draw()
 let ctx, mic, node, sid='', playing=[], cursor=0, generation=0, queue=Promise.resolve(), waiting=0
 async function request(path,body,key='') {
   const res=await fetch('/'+path,{method:'POST',headers:{'X-Live':'1','X-Session':key},body})
-  if(!res.ok) throw new Error((await res.json()).error || '请求失败')
+  if(!res.ok) throw new Error((await res.json()).error || 'Request failed')
   return path==='tts' ? res.blob() : res.json()
 }
 function clearSound(){
@@ -85,14 +85,14 @@ function stop(){
   waiting=0
   queue=Promise.resolve()
   draw()
-  $('status').textContent='通话已结束'
-  $('start').textContent='开始通话'
+  $('status').textContent='Call ended'
+  $('start').textContent='Start call'
   $('start').className=''
   $('synth').disabled=$('language').disabled=$('start').disabled=false
 }
 function fail(e){
   stop()
-  $('err').textContent=e.name==='NotAllowedError'?'未获得麦克风权限，请在浏览器设置中允许使用。':e.message
+  $('err').textContent=e.name==='NotAllowedError'?'Allow microphone access in your browser settings.':e.message
 }
 async function step(data,gen){
   if(gen!==generation) return
@@ -101,7 +101,7 @@ async function step(data,gen){
   waiting--
   if(event.state==='listen') clearSound()
   if(event.pcm) playback(event.pcm)
-  $('status').textContent=event.pcm?'正在回答，可以打断':'正在聆听'
+  $('status').textContent=event.pcm?'Speaking. You can interrupt.':'Listening'
   $('dialog').textContent+=event.text+(event.end?'\n':'')
   $('dialog').scrollTop=$('dialog').scrollHeight
 }
@@ -137,7 +137,7 @@ $('start').onclick=async()=>{
   if(sid) return stop()
   $('err').textContent=$('dialog').textContent=''
   $('start').disabled=$('synth').disabled=$('language').disabled=true
-  $('status').textContent='正在准备语音模型…'
+  $('status').textContent='Loading speech models…'
   $('player').pause()
   const gen=++generation
   try {
@@ -151,31 +151,31 @@ $('start').onclick=async()=>{
     node=new AudioWorkletNode(ctx,'capture')
     node.port.onmessage=({data})=>{
       if(gen!==generation) return
-      if(++waiting>10) return fail(new Error('推理延迟过高，请关闭其他占用 GPU 的应用后重试。'))
+      if(++waiting>10) return fail(new Error('Audio is falling behind. Close other GPU-intensive apps and try again.'))
       draw(Math.min(.8,Math.max(...data)/10000))
       queue=queue.then(()=>step(data,gen)).catch(e=>{if(gen===generation)fail(e)})
     }
     ctx.createMediaStreamSource(mic).connect(node)
     node.connect(ctx.destination)
     $('start').disabled=false
-    $('start').textContent='结束通话'
+    $('start').textContent='End call'
     $('start').className='active'
-    $('status').textContent='正在聆听'
+    $('status').textContent='Listening'
   } catch(e){fail(e)}
 }
 window.addEventListener('pagehide',stop)
 $('synth').onclick=async()=>{
   $('err').textContent=''
   $('start').disabled=$('synth').disabled=true
-  $('info').textContent='正在合成…'
+  $('info').textContent='Generating…'
   const start=performance.now()
   try {
     const blob=await request('tts',JSON.stringify({text:$('text').value}))
     if($('player').src) URL.revokeObjectURL($('player').src)
     $('player').src=$('save').href=URL.createObjectURL(blob)
     $('player').hidden=$('save').hidden=false
-    $('info').textContent='已生成 · '+((performance.now()-start)/1000).toFixed(2)+' 秒'
-  } catch(e){$('err').textContent=e.message; $('info').textContent='合成失败'}
+    $('info').textContent='Ready in '+((performance.now()-start)/1000).toFixed(2)+' s'
+  } catch(e){$('err').textContent=e.message; $('info').textContent='Generation failed'}
   finally{$('start').disabled=$('synth').disabled=false}
 }
 </script>

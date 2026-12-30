@@ -16,7 +16,7 @@ if not (out / "router/mapping.json").is_file() or "llada3_live_mlx" not in (out 
 
 runtime = out / "runtime"
 (runtime / "llada_live_mlx").mkdir(exist_ok=True, parents=True)
-for item in ["pyproject.toml", "NOTICE", "LICENSE", "LEGAL.md", "README.md"]:
+for item in ["pyproject.toml", "NOTICE", "LICENSE", "LICENSE-APACHE-2.0", "LEGAL.md", "README.md"]:
     shutil.copyfile(root / item, runtime / item)
 for path in (root / "llada_live_mlx").iterdir():
     if path.suffix in {".py", ".html"}:

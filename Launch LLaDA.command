@@ -7,7 +7,7 @@ if curl -fsS --max-time 2 "$url/health" 2>/dev/null | grep -q 'llada-live-mlx'; 
   exit 0
 fi
 if [[ ! -x .venv/bin/python || ! -f models/LLaDA3.0-Live-MLX-8bit/thinker/model.safetensors || ! -f models/LLaDA3.0-Live-MLX-8bit/talker/model.safetensors ]]; then
-  echo '请先按照 README.md 安装运行环境并准备模型。'
+  echo 'Follow README.md to install the runtime and download the model first.'
   exit 1
 fi
 (

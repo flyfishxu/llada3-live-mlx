@@ -20,20 +20,30 @@ tags:
 
 Independent Apple silicon conversion of [inclusionAI/LLaDA3.0-Live](https://huggingface.co/inclusionAI/LLaDA3.0-Live/tree/a6f6eff27417e24a8f90dd04bc9e58ec5f2a55e5). Includes Thinker, Talker, the speech ID mapping and a standalone MLX runtime. The two weight files total 11.94 GB. Use the included runtime for this custom model layout.
 
-## Run locally
+[GitHub repository](https://github.com/flyfishxu/llada3-live-mlx) · [Original model](https://huggingface.co/inclusionAI/LLaDA3.0-Live)
 
-From a complete download of this repository, review the Python sources in `runtime/` before installation. Use a native Apple silicon Python. The demo was tested with Python 3.13 and MLX 0.33.0 on an M4 Pro.
+## Run with Python
+
+Use Python 3.11 or later on Apple silicon. Tested with Python 3.13 and MLX 0.33.0 on an M4 Pro. The following commands download the model and install the bundled runtime.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install huggingface_hub
+python -c "from huggingface_hub import snapshot_download; snapshot_download('mlx-community/LLaDA3.0-Live-8bit', local_dir='LLaDA3.0-Live-8bit')"
+cd LLaDA3.0-Live-8bit
 python -m pip install ./runtime
-llada-live --model . tts '你好，很高兴见到你。' -o hello.wav
-llada-live --model . reply question.wav -o reply.wav
-llada-live --model . serve
+python -m llada_live_mlx --model . serve
 ```
 
-For the live demo, open [127.0.0.1:8765](http://127.0.0.1:8765). 中文用户可点击“开始通话”，或输入文本生成 24 kHz 语音。通话只在本机处理。建议戴耳机。
+Open [127.0.0.1:8765](http://127.0.0.1:8765) and select **Start call**. Allow microphone access when prompted. Headphones help reduce echo. Audio stays on your Mac.
+
+To synthesize a sentence or replay a recorded question, run these commands from the model directory with the same environment active.
+
+```sh
+python -m llada_live_mlx --model . tts "Hello from Apple silicon." -o hello.wav
+python -m llada_live_mlx --model . reply question.wav --language en -o reply.wav
+```
 
 ## Conversion
 
@@ -52,4 +62,4 @@ One Mandarin question about China’s capital produced the correct spoken answer
 
 ## Attribution and terms
 
-Original model by Inclusion AI and contributors. See the [project](https://github.com/inclusionAI/LLaDA3.0-Live), [paper](https://arxiv.org/abs/2612.44721) and [model card](https://huggingface.co/inclusionAI/LLaDA3.0-Live). The included Apache 2.0 license applies to inference source code. The conversion makes no additional grant of rights to weights, tokenizers or voice.
+Original model by Inclusion AI and contributors. See the [project](https://github.com/inclusionAI/LLaDA3.0-Live), [paper](https://arxiv.org/abs/2612.44721) and [model card](https://huggingface.co/inclusionAI/LLaDA3.0-Live). See the [MIT license](runtime/LICENSE) and [Apache 2.0 terms for upstream code](LICENSE-APACHE-2.0). The conversion makes no additional grant of rights to weights, tokenizers or voice.

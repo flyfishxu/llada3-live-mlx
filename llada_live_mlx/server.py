@@ -40,14 +40,14 @@ class Demo(HTTPServer):
             data = json.loads(body)
             text = data["text"].strip()
             if not 1 <= len(text) <= 120:
-                raise ValueError("请输入 1 至 120 个字符")
+                raise ValueError("Enter 1 to 120 characters")
             self.talker = self.talker or Talker(self.root)
             audio = np.concatenate(list(self.talker.stream(text, max_frames=1000)))
             buf = io.BytesIO()
             sf.write(buf, audio, 24000, format="WAV", subtype="PCM_16")
             return buf.getvalue()
         if not self.session or key != self.session:
-            raise ValueError("通话已结束，请重新开始")
+            raise ValueError("Call ended. Start a new call.")
         if path == "/stop":
             self.session = self.call = None
             return {}
