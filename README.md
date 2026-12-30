@@ -58,7 +58,7 @@ One synthetic Mandarin question asking for China’s capital was replayed throug
 
 A second recording interrupted a story with an arithmetic question. The session switched from response to listen and then answered the new question. Browser testing used a prerecorded audio stream. Physical echo cancellation and live microphone latency remain unmeasured.
 
-Run the small Metal scan and expert projection checks with `python -m unittest discover -s tests`. For packaging, `python scripts/prepare_hf.py` adds this runtime, a model card, notices and file checksums to the converted directory without uploading it.
+Run the small Metal scan and expert projection checks with `python -m unittest discover -s tests`. For packaging, `python scripts/prepare_hf.py` copies the model card to the converted directory. Install the runtime from GitHub.
 
 ## Attribution
 

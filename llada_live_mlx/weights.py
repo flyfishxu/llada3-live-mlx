@@ -75,7 +75,6 @@ def convert(src, dest, component):
         shutil.copyfile(src / "router" / name, dest / "router" / name)
     (dest / "config.json").write_text(json.dumps(config, indent=2) + "\n")
     shutil.copyfile(src / "LEGAL.md", dest / "LEGAL.md")
-    shutil.copyfile(src / "thinker/LICENSE-APACHE-2.0", dest / "LICENSE-APACHE-2.0")
 
 
 class Weights:
@@ -129,7 +128,7 @@ def main():
     if args.download:
         from huggingface_hub import snapshot_download
         snapshot_download(REPO, revision=REV, local_dir=args.source,
-                          allow_patterns=["*.json", "*.safetensors", "LEGAL.md", "thinker/LICENSE-APACHE-2.0"])
+                          allow_patterns=["*.json", "*.safetensors", "LEGAL.md"])
     for component in ([args.component] if args.component else HASHES):
         convert(args.source, args.output, component)
         mx.clear_cache()
