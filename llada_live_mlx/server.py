@@ -15,25 +15,21 @@ import numpy as np
 import soundfile as sf
 
 from .live import Call
+from .microphone import Microphone
 from .talker import Talker
 from .thinker import Thinker
 
 log = logging.getLogger(__name__)
 
 
-def microphone_input(wave, threshold_db):
-    """Preserve the 400 ms clock while turning quiet room noise into digital silence."""
-    rms = float(np.sqrt(np.mean(wave * wave)))
-    db = round(20 * np.log10(max(rms, 1e-5)))
-    threshold = 10 ** (threshold_db / 20)
-    # Keep transient sounds and syllables masked by the whole chunk's average.
-    if rms >= threshold or np.max(np.abs(wave)) >= 10 * threshold:
-        return wave, db, False
-    frames = np.mean(wave.reshape(-1, 320) ** 2, axis=1)
-    active = frames >= threshold**2
-    if np.any(active[:-2] & active[1:-1] & active[2:]):
-        return wave, db, False
-    return np.zeros_like(wave), db, True
+def offline_prompt(thinker):
+    # Keep the checkpoint's duplex framing but replace its delegation instructions.
+    intro = thinker.cfg["duplex"]["system_prompt"].rsplit("\n\n", 1)[0]
+    return intro + (
+        "\n\n你是本地离线助手。你无法使用工具、查询实时天气或办理业务，不能委派任务。"
+        "如果用户需要实时信息，请简短地说“抱歉，我现在不能联网查询。”然后停止。"
+        "只回复用户最后说的内容，不要自行发起新话题。"
+    )
 
 
 class Demo(ThreadingHTTPServer):
@@ -59,7 +55,7 @@ class Demo(ThreadingHTTPServer):
 
     def release_idle(self):
         if self.talker and time.monotonic() - self.last_use > 180:
-            self.thinker = self.talker = self.call = self.session = None
+            self.thinker = self.talker = self.call = self.session = self.mic = None
             mx.clear_cache()
             log.info("Idle for 3 minutes. Released models.")
 
@@ -78,7 +74,10 @@ class Demo(ThreadingHTTPServer):
             self.call = None
             self.thinker = self.thinker or Thinker(self.root)
             self.talker = self.talker or Talker(self.root)
-            self.call = Call(self.thinker, self.talker, self.root, language)
+            self.call = Call(self.thinker, self.talker, self.root, language, prompt=offline_prompt(self.thinker))
+            self.mic = Microphone(self.silence_db)
+            self.pending_reply = False
+            self.quiet_ticks = 8
             self.chunks = 0
             self.last_state = None
             self.speaking = False
@@ -101,14 +100,16 @@ class Demo(ThreadingHTTPServer):
             raise ValueError("Call ended. Start a new call.")
         if path == "/stop":
             log.info("Call ended after %d chunks (%.1f s of input).", self.chunks, self.chunks * 0.4)
-            self.session = self.call = None
+            self.session = self.call = self.mic = None
             return {}
-        if path != "/step" or len(body) != 12800:
+        if path != "/step" or len(body) not in (12800, 25600):
             raise ValueError("Expected 400 ms of mono PCM16")
         wave = np.frombuffer(body, dtype="<i2").astype(np.float32) / 32768.
         started = time.monotonic()
-        wave, db, gated = microphone_input(wave, self.silence_db)
-        event, audio = self.call.step(wave)
+        playback = wave[6400:] if len(wave) == 12800 else np.zeros_like(wave)
+        wave, db, reason, vad, echo = self.mic.process(wave[:6400], playback)
+        gated = reason != "voice"
+        event, audio = self.advance(wave, gated)
         self.chunks += 1
         pcm = (audio * 32767).astype("<i2").tobytes()
         elapsed = round((time.monotonic() - started) * 1000)
@@ -116,13 +117,31 @@ class Demo(ThreadingHTTPServer):
         state = event["state"]
         if (self.verbose or self.chunks % 10 == 0 or state != self.last_state
                 or gated != self.last_gated or speaking != self.speaking or elapsed > 400):
-            log.info("Chunk %d | input %d dBFS%s | %s | %d ms | reply %d ms%s",
-                     self.chunks, db, " (gated)" if gated else "", state, elapsed, audio.size // 24,
+            log.info("Chunk %d | input %d dBFS | %s | vad %.2f | echo %.2f | %s | %d ms | reply %d ms%s",
+                     self.chunks, db, reason, vad, echo, state, elapsed, audio.size // 24,
                      " | slower than real time" if elapsed > 400 else "")
         self.last_state, self.speaking, self.last_gated = state, speaking, gated
         return dict(state=event["state"], text=event["text"], end=event["turn_eos"],
-                    chunks=self.chunks, input_db=db, gated=gated, elapsed_ms=elapsed,
+                    chunks=self.chunks, input_db=db, gated=gated, input_state=reason, elapsed_ms=elapsed,
+                    offline=event.get("delegation_started", False),
                     pcm=base64.b64encode(pcm).decode())
+
+    def advance(self, wave, gated):
+        # Only fresh speech can open a turn. Keep rendering queued audio after
+        # turn_eos without letting the Thinker invent another user request.
+        if not gated:
+            self.pending_reply = True
+            self.quiet_ticks = 0
+        else:
+            self.quiet_ticks += 1
+            if not self.pending_reply:
+                if self.quiet_ticks <= 8:
+                    self.call.session.step(wave, force_silence=True)
+                return dict(state="silence", text="", turn_eos=False), self.call.drain()
+        event, audio = self.call.step(wave)
+        if event["turn_eos"] or (self.quiet_ticks >= 5 and event["state"] in ("listen", "silence")):
+            self.pending_reply = False
+        return event, audio
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -159,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(dict(error=f"Open {origin} to start a call."), status=403)
         try:
             size = int(self.headers.get("Content-Length", -1))
-            if not 0 <= size <= 16000:
+            if not 0 <= size <= 25600:
                 return self.send_error(413)
             future = self.server.worker.submit(
                 self.server.dispatch, self.path, self.rfile.read(size), self.headers.get("X-Session")

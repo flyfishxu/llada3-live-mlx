@@ -18,6 +18,8 @@ python3 -m venv .venv
 
 Skip the download if you already have the 11.94 GB checkpoint.
 
+If you are upgrading an existing checkout, run `git pull --ff-only` and `.venv/bin/python -m pip install -e .` to update dependencies. You can reuse the existing weights.
+
 ## Start a call
 
 From the project directory, run this command each time you want to start the server.
@@ -26,7 +28,7 @@ From the project directory, run this command each time you want to start the ser
 .venv/bin/python -m llada_live_mlx serve
 ```
 
-Open [127.0.0.1:8765](http://127.0.0.1:8765), choose the voice language and select **Start call**. Allow microphone access, then ask a question and pause. The model processes speech directly. The text area shows the assistant’s replies. The microphone remains active during playback so you can interrupt.
+Open [127.0.0.1:8765](http://127.0.0.1:8765), choose the voice language and select **Start call**. Allow microphone access, then ask a question and pause. The model processes speech directly. The text area shows the assistant’s replies. The microphone remains active during playback so you can interrupt. A completed turn requires fresh voice input before the next reply. The web demo uses an offline prompt. It has no weather, search or booking tools. Treat claims about live information as unverified.
 
 Keep the terminal open. Press **Ctrl+C** to stop the server. Models load on the first call and unload after three idle minutes. For a checkpoint in another location, put `--model /path/to/model` before `serve`.
 
@@ -41,7 +43,8 @@ Start with `--verbose` to print one line per 400 ms of input. The default log sh
 The waveform follows your microphone. **Call details** shows the last chunk processed by the server.
 
 - If the waveform moves but the chunk count stalls, check the terminal for request or inference errors.
-- A `(gated)` chunk is quiet enough to send as digital silence. This lets the model detect pauses even with background noise. The displayed level is measured before gating. If normal speech is gated, try `serve --verbose --silence-db -48`. If background noise keeps the model in `listen` after you stop, try `--silence-db -33`. The default is -37 dBFS and applies only to the microphone.
+- `voice` opens a turn. `quiet`, `noise` and `echo` indicate filtered input. The level is measured before filtering. If normal speech is too quiet, try `serve --verbose --silence-db -48`. If background noise passes through, try `--silence-db -33`. The default is -37 dBFS.
+- The browser requests echo cancellation and noise suppression. The local server also compares microphone audio with a synchronized copy of playback, subtracts correlated audio and uses [Silero VAD Lite](https://pypi.org/project/silero-vad-lite/) for speech detection. `vad` shows the peak speech score and `echo` measures similarity to playback. This cannot reliably distinguish other people or TV speech from the caller. Headphones help in reflective rooms.
 - If input stays near -100 dBFS while you speak, check the selected microphone and the browser’s microphone permissions.
 - `listen` and `silence` are model states. A `response` or `backchannel` can produce speech. A nonzero `reply` duration means the server generated audio. If you see replies but hear nothing, check the browser tab and output device.
 - Sustained processing times above 400 ms cause the call to fall behind. Close other GPU-intensive apps and retry.

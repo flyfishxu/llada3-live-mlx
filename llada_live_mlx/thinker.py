@@ -118,7 +118,7 @@ class Session:
         self.length = len(ids)
         model.forward(model.embed(LM + "model.word_embeddings", ids), self.cache, False)
 
-    def step(self, wave, prefix=""):
+    def step(self, wave, prefix="", *, force_silence=False):
         wave = np.asarray(wave, dtype=np.float32)
         if wave.shape != (6400,) or not np.isfinite(wave).all():
             raise ValueError("Expected 6400 finite mono samples at 16 kHz")
@@ -131,12 +131,18 @@ class Session:
         x = self.model.embed(LM + "model.word_embeddings", self.pending + ids)
         x = mx.concatenate([x[:start], vectors, x[start+5:]])
         reply = []
-        for _ in range(MAX_DUPLEX_TOKENS):
-            token = self.model.forward(x, self.cache).item()
-            reply.append(token)
-            if token == self.protocol.im_end:
-                break
-            x = self.model.embed(LM + "model.word_embeddings", [token])
+        if force_silence:
+            # Advance the audio history and KV cache without opening an unprompted turn.
+            reply = [self.protocol.ids["silence"], self.protocol.im_end]
+            marker = self.model.embed(LM + "model.word_embeddings", reply[:1])
+            self.model.forward(mx.concatenate([x, marker]), self.cache, predict=False)
+        else:
+            for _ in range(MAX_DUPLEX_TOKENS):
+                token = self.model.forward(x, self.cache).item()
+                reply.append(token)
+                if token == self.protocol.im_end:
+                    break
+                x = self.model.embed(LM + "model.word_embeddings", [token])
         self.length += len(ids) + len(reply)
         self.pending = reply[-1:]
         event = self.protocol.parse(reply)

@@ -93,6 +93,8 @@ function playback(data){
   const src=ctx.createBufferSource()
   src.buffer=buffer
   src.connect(ctx.destination)
+  // Reference the rendered sound on the same clock as capture, including stops.
+  src.connect(node,0,1)
   src.onended=()=>{playing=playing.filter(s=>s!==src)}
   cursor=Math.max(ctx.currentTime+.055,cursor)
   src.start(cursor)
@@ -132,11 +134,12 @@ async function step(data,gen){
   waiting--
   lastAck=performance.now()
   quiet=event.input_db<-60 ? quiet+1 : 0
-  $('stats').textContent='Input '+event.input_db+' dBFS'+(event.gated?' (gated)':'')+' · '+event.chunks+' chunks · '+event.state+' · '+event.elapsed_ms+' ms'
+  $('stats').textContent='Input '+event.input_db+' dBFS'+ ' ('+event.input_state+')'+' · '+event.chunks+' chunks · '+event.state+' · '+event.elapsed_ms+' ms'
   if(event.text || event.end){
     $('dialog').textContent+=event.text+(event.end?'\n':'')
     $('dialog').scrollTop=$('dialog').scrollHeight
   }
+  if(event.offline) $('err').textContent='Offline mode. No external request was sent.'
   if(event.state==='listen') clearSound()
   if(event.pcm) playback(event.pcm)
   let status='Listening'
@@ -150,20 +153,23 @@ const processor=`
 class Capture extends AudioWorkletProcessor {
   constructor(){
     super()
-    this.samples=new Int16Array(6400)
-    this.n=this.phase=this.sum=this.count=0
+    this.samples=new Int16Array(12800)
+    this.n=this.phase=this.sum=this.refSum=this.count=0
   }
   process(inputs,outputs){
     // Keep the duplex clock running through gaps between microphone frames.
     const input=inputs[0][0] || outputs[0][0]
-    for(const x of input){
-      this.sum+=x
+    const reference=inputs[1][0]
+    for(let i=0;i<input.length;i++){
+      this.sum+=input[i]
+      if(reference) this.refSum+=reference[i]
       this.count++
       this.phase+=16000
       if(this.phase>=sampleRate){
         this.phase-=sampleRate
+        this.samples[6400+this.n]=Math.round(32767*Math.max(-1,Math.min(1,this.refSum/this.count)))
         this.samples[this.n++]=Math.round(32767*Math.max(-1,Math.min(1,this.sum/this.count)))
-        this.sum=this.count=0
+        this.sum=this.refSum=this.count=0
         if(this.n===6400){
           this.port.postMessage(this.samples)
           this.n=0
@@ -193,7 +199,7 @@ $('start').onclick=async()=>{
     await ctx.resume()
     const track=mic.getAudioTracks()[0]
     track.onended=()=>{if(gen===generation) fail(new Error('Microphone disconnected. Start a new call.'))}
-    node=new AudioWorkletNode(ctx,'capture')
+    node=new AudioWorkletNode(ctx,'capture',{numberOfInputs:2,channelCount:1,channelCountMode:'explicit'})
     node.onprocessorerror=()=>{if(gen===generation) fail(new Error('Audio capture stopped. Start a new call.'))}
     node.port.onmessage=({data})=>{
       if(gen!==generation) return

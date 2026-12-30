@@ -9,8 +9,8 @@ from .thinker import Session
 
 
 class Call:
-    def __init__(self, thinker, talker, root, language="zh"):
-        self.session = Session(thinker)
+    def __init__(self, thinker, talker, root, language="zh", *, prompt=None):
+        self.session = Session(thinker, prompt)
         self.talker = talker
         self.language = language
         self.mapping = json.loads((root / "router/mapping.json").read_text())["qwen_ids_by_live_id"]
@@ -36,6 +36,10 @@ class Call:
         if self.current and (event["turn_eos"] or event["delegation_started"] or event["state"] == "silence"):
             self.current.done = True
             self.current = None
+        return event, self.drain()
+
+    def drain(self):
+        """Continue queued speech even when the microphone is quiet."""
         audio = []
         while self.queue and len(audio) < 5:
             if self.frames is None:
@@ -46,4 +50,4 @@ class Call:
                 self.frames = None
             else:
                 audio.append(frame)
-        return event, np.concatenate(audio) if audio else np.empty(0, dtype=np.float32)
+        return np.concatenate(audio) if audio else np.empty(0, dtype=np.float32)
