@@ -148,11 +148,24 @@ class Session:
                 x = self.model.embed(LM + "model.word_embeddings", [token])
         self.length += len(ids) + len(reply)
         self.pending = reply[-1:]
-        event = self.protocol.parse(reply)
-        # The para preset can repeat a style tag. Keep the first occurrence
-        # without changing the generated history or relaxing other checks.
-        if self.expressive and set(event["protocol_errors"]) == {"duplicate_attribute"}:
-            event["attributes"] = list(dict.fromkeys(event["attributes"]))
-        elif event["protocol_errors"]:
-            raise ValueError(f"Invalid speech event: {event['protocol_errors']} {event['raw']}")
+        return self._parse_reply(reply)
+
+    def _parse_reply(self, reply):
+        protocol = self.protocol
+        in_task = bool(protocol.tags.depth)
+        event = protocol.parse(reply)
+        errors = set(event["protocol_errors"])
+        if not errors:
+            return event
+
+        # The Talker buffers speech IDs and consumes them at its own frame rate.
+        # A complete speech block can therefore overflow the five-token target
+        # without dropping text or rewriting tokens already in the model cache.
+        recoverable = {"more_than_5_body_tokens"}
+        if self.expressive:
+            recoverable.add("duplicate_attribute")
+        if (errors - recoverable or event["state"] not in ("response", "backchannel")
+                or not event["chunk_eos"] or in_task or event["delegation_started"]):
+            raise ValueError(f"Invalid speech event: {event['protocol_errors']}")
+        event["attributes"] = list(dict.fromkeys(event["attributes"]))
         return event
