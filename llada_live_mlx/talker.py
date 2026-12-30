@@ -30,6 +30,7 @@ def sample(logits, temperature, k, top_p=1.):
 class Speech:
     ids: list[int] = field(default_factory=list)
     done: bool = False
+    instruct: str = ""
 
     def append(self, ids):
         for token in ids:

@@ -107,9 +107,12 @@ class Thinker(Weights):
 
 class Session:
     """One stream, with separate audio history, protocol, recurrent and KV state."""
-    def __init__(self, model, prompt=None):
+    def __init__(self, model, prompt=None, *, expressive=False):
         self.model = model
         cfg = model.cfg["duplex"]
+        self.expressive = expressive
+        if expressive:
+            prompt = cfg["additional_system_prompts"]["para"]
         self.protocol = DuplexProtocol(model.tokenizer, cfg["protocol"])
         self.history = deque(maxlen=8)
         self.cache = {}
@@ -146,6 +149,10 @@ class Session:
         self.length += len(ids) + len(reply)
         self.pending = reply[-1:]
         event = self.protocol.parse(reply)
-        if event["protocol_errors"]:
+        # The para preset can repeat a style tag. Keep the first occurrence
+        # without changing the generated history or relaxing other checks.
+        if self.expressive and set(event["protocol_errors"]) == {"duplicate_attribute"}:
+            event["attributes"] = list(dict.fromkeys(event["attributes"]))
+        elif event["protocol_errors"]:
             raise ValueError(f"Invalid speech event: {event['protocol_errors']} {event['raw']}")
         return event

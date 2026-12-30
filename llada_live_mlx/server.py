@@ -55,16 +55,20 @@ class Demo(ThreadingHTTPServer):
 
     def run(self, path, body, key):
         if path == "/start":
-            language = json.loads(body)["language"]
+            options = json.loads(body)
+            language = options["language"]
+            expressive = options.get("expressive", False)
+            if not isinstance(expressive, bool):
+                raise ValueError("Expected a boolean expressive setting")
             if language not in ("zh", "en"):
                 raise ValueError("Unknown language")
             started = time.monotonic()
-            log.info("Starting call (%s). %s", language,
+            log.info("Starting call (%s, %s). %s", language, "para" if expressive else "default",
                      "Reusing loaded models." if self.thinker else "Loading Thinker and Talker…")
             self.call = None
             self.thinker = self.thinker or Thinker(self.root)
             self.talker = self.talker or Talker(self.root)
-            self.call = Call(self.thinker, self.talker, self.root, language)
+            self.call = Call(self.thinker, self.talker, self.root, language, expressive=expressive)
             self.mic = Microphone(self.silence_db)
             self.pending_reply = False
             self.quiet_ticks = 8
@@ -100,6 +104,8 @@ class Demo(ThreadingHTTPServer):
         wave, db, reason, vad, echo = self.mic.process(wave[:6400], playback)
         gated = reason != "voice"
         event, audio = self.advance(wave, gated)
+        if self.verbose and self.call.expressive and "voice_style" in event:
+            log.info("Talker style: %s", event["voice_style"] or "default")
         self.chunks += 1
         pcm = (audio * 32767).astype("<i2").tobytes()
         elapsed = round((time.monotonic() - started) * 1000)

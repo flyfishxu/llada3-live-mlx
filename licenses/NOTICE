@@ -10,3 +10,6 @@ revision. The audio and inference paths are adaptations for MLX and Metal.
 The upstream project credits SGLang and SGLang-Omni. See LEGAL.md and LICENSE-APACHE-2.0
 for notices and the Apache 2.0 license for upstream code. This project makes
 no independent grant of rights to the model weights, tokenizer or voice.
+
+llada_live_mlx/instruct.py is from hf/llada_live_tts/instruct.py in the
+upstream LLaDA3.0-Live project, licensed under Apache 2.0.
